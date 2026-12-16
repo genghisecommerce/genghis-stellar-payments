@@ -1,0 +1,40 @@
+{
+  "network": "testnet",
+  "horizon": "https://horizon-testnet.stellar.org",
+  "usdc_issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+  "transactions": {
+    "settlement_trustline": "a9653b2738366527dc067ce22b3c62cd4fcc20ec0618e46af15446303f8fe48d",
+    "settlement_signers": "9a56a357428ec75af40095247b3d8b8b8c45ebdd786124bc737d78e0da81a5c8",
+    "buyer_usdc_trustline": "64fb5fb1f43825d058d37ccc6b0ed99555afca979658bfd688cff2c2ae8b3f46",
+    "buyer_usdc_funding": "002bbf4c7035a76e5c9bcbb30fffcbc4b2b5471cdb4609176c6976638f283d5b"
+  },
+  "settlement_account": "GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO",
+  "outgoing_signer": "GCJB62EY3AYKYHLGVLTPJMGCHM4YBXAEBXSTCFWMU5BSG6MRT6HBBWKA",
+  "buyer_usdc": "GD2XBK2DOWZWLWVFHAMQP7GIMCS3BCMUO2VY25SBGOWGV6DMT4G3RW6P",
+  "buyer_xlm": "GCT77ZRJPVPCIUCH74YTPYUZ2TW32MXG7ARQGZG2NSAQ6Z3Z6VU3Q5SA",
+  "signers": [
+    {
+      "key": "GCJB62EY3AYKYHLGVLTPJMGCHM4YBXAEBXSTCFWMU5BSG6MRT6HBBWKA",
+      "weight": 2
+    },
+    {
+      "key": "GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO",
+      "weight": 3
+    }
+  ],
+  "thresholds": {
+    "low_threshold": 1,
+    "med_threshold": 2,
+    "high_threshold": 3
+  },
+  "balances": [
+    {
+      "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+      "balance": "0.0000000"
+    },
+    {
+      "asset": "XLM",
+      "balance": "9999.9999700"
+    }
+  ]
+}

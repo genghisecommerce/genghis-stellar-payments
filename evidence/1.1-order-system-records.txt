@@ -1,0 +1,18 @@
+tx_hash | op_type | asset_type | asset | amount_stroops | memo_type | memo | decision | reason | order_uuid
+09fbb5e8568b7b17f58b32a32def2a41b4da452e98af90196cc4c6c0290820fa | payment | credit_alphanum4 | USDC | 262100000 | text | GX829597808 | attributed | exact | 8cd522c0-a915-4b5b-b32a-69d585a25a91
+d8cb01899ba06bd297d4068e812136631e55eefca1f56a0e4ae936284cddcd18 | payment | credit_alphanum4 | USDC | 262100000 | none | - | held | no_memo | -
+8afccb497e9b1426dce666c3ee76555af6dbfc41f308a5c96bf045a5b2c23334 | payment | credit_alphanum4 | USDC | 262100000 | text | GX000000001 | held | unknown_memo | -
+ecfdba115a77fc7c2633df3f42f7a39a6a858970a425481bd8015ade9e66a4ac | payment | native | XLM | 600000000 | text | GX669736886 | refund_due | wrong_asset | 25be15fd-e147-4d5e-9747-1126f6e99ef9
+e20e77cf693c81e02456ce18a020943fad2cac04a0f2175d690287e007fc07c3 | payment | credit_alphanum4 | USDC | 390000000 | text | GX220510628 | held | underpaid | 0cac0bed-18cd-4038-bced-ff073ec7b900
+7d074112562ad263dd27518ca4136b4ef9bd28bc86539548734a42757d9bf518 | path_payment_strict_receive | credit_alphanum4 | USDC | 125000000 | text | GX467344974 | attributed | exact | b0a74dff-c1a1-4e89-a1fd-455081ad9fca
+(6 righe)
+ecommerce_id | status | paid_at_set | memo | state | amount_stroops
+scf-1-1-A | paid | t | GX829597808 | paid | 262100000
+scf-1-1-D | created | f | GX669736886 | awaiting_payment | 150000000
+scf-1-1-E | pending | f | GX220510628 | payment_seen | 400000000
+scf-1-1-F | paid | t | GX467344974 | paid | 125000000
+(4 righe)
+network | account | cursor | updated_at
+testnet | GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO | 26974889994924033 | 2026-12-16 13:09:30.376814+00
+(1 riga)
+

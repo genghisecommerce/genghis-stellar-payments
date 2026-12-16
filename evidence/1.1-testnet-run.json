@@ -1,0 +1,99 @@
+{
+  "network": "testnet",
+  "settlement_account": "GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO",
+  "ran_at": "2026-12-16T13:09:30.632Z",
+  "results": [
+    {
+      "case": "A",
+      "expect": "paid",
+      "order": "8cd522c0-a915-4b5b-b32a-69d585a25a91",
+      "memo_issued": "GX829597808",
+      "amount_requested": "26.2100000",
+      "tx_hash": "09fbb5e8568b7b17f58b32a32def2a41b4da452e98af90196cc4c6c0290820fa",
+      "state": "paid",
+      "payments": [
+        {
+          "tx_hash": "09fbb5e8568b7b17f58b32a32def2a41b4da452e98af90196cc4c6c0290820fa",
+          "amount": "26.2100000",
+          "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+          "decision": "attributed",
+          "reason": "exact",
+          "ledger_at": "2026-12-16T13:08:54.000Z"
+        }
+      ]
+    },
+    {
+      "case": "B",
+      "expect": "held: no memo",
+      "order": null,
+      "memo_issued": null,
+      "amount_requested": null,
+      "tx_hash": "d8cb01899ba06bd297d4068e812136631e55eefca1f56a0e4ae936284cddcd18"
+    },
+    {
+      "case": "C",
+      "expect": "held: unknown memo",
+      "order": null,
+      "memo_issued": null,
+      "amount_requested": null,
+      "tx_hash": "8afccb497e9b1426dce666c3ee76555af6dbfc41f308a5c96bf045a5b2c23334"
+    },
+    {
+      "case": "D",
+      "expect": "refund due: XLM sent directly",
+      "order": "25be15fd-e147-4d5e-9747-1126f6e99ef9",
+      "memo_issued": "GX669736886",
+      "amount_requested": "15.0000000",
+      "tx_hash": "ecfdba115a77fc7c2633df3f42f7a39a6a858970a425481bd8015ade9e66a4ac",
+      "state": "awaiting_payment",
+      "payments": [
+        {
+          "tx_hash": "ecfdba115a77fc7c2633df3f42f7a39a6a858970a425481bd8015ade9e66a4ac",
+          "amount": "60.0000000",
+          "asset": "XLM",
+          "decision": "refund_due",
+          "reason": "wrong_asset",
+          "ledger_at": "2026-12-16T13:09:09.000Z"
+        }
+      ]
+    },
+    {
+      "case": "E",
+      "expect": "held: insufficient amount",
+      "order": "0cac0bed-18cd-4038-bced-ff073ec7b900",
+      "memo_issued": "GX220510628",
+      "amount_requested": "40.0000000",
+      "tx_hash": "e20e77cf693c81e02456ce18a020943fad2cac04a0f2175d690287e007fc07c3",
+      "state": "payment_seen",
+      "payments": [
+        {
+          "tx_hash": "e20e77cf693c81e02456ce18a020943fad2cac04a0f2175d690287e007fc07c3",
+          "amount": "39.0000000",
+          "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+          "decision": "held",
+          "reason": "underpaid",
+          "ledger_at": "2026-12-16T13:09:14.000Z"
+        }
+      ]
+    },
+    {
+      "case": "F",
+      "expect": "paid (path payment from XLM)",
+      "order": "b0a74dff-c1a1-4e89-a1fd-455081ad9fca",
+      "memo_issued": "GX467344974",
+      "amount_requested": "12.5000000",
+      "tx_hash": "7d074112562ad263dd27518ca4136b4ef9bd28bc86539548734a42757d9bf518",
+      "state": "paid",
+      "payments": [
+        {
+          "tx_hash": "7d074112562ad263dd27518ca4136b4ef9bd28bc86539548734a42757d9bf518",
+          "amount": "12.5000000",
+          "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+          "decision": "attributed",
+          "reason": "exact",
+          "ledger_at": "2026-12-16T13:09:19.000Z"
+        }
+      ]
+    }
+  ]
+}
