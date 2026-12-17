@@ -1,6 +1,6 @@
 import { fromStroops, toStroops } from './amount';
-import { isOrderMemo } from './memo';
 import { ObservedPayment } from './observed-payment';
+import { conflictingReferences, orderReference } from './order-ref';
 import { isOpen, StellarOrderState } from './state';
 
 /**
@@ -50,6 +50,7 @@ export type MatchReason =
   | 'overpaid'
   | 'invalid_amount'
   | 'unsupported_operation'
+  | 'conflicting_reference'
   | 'order_changed';
 
 export interface MatchResult {
@@ -61,13 +62,26 @@ export interface MatchResult {
 }
 
 /**
- * How to look the order up for this payment: by its text memo when it has the
- * shape of an order memo, otherwise by its transaction hash (expected-hash paths).
+ * How to look the order up for this payment: by the order memo it names (text
+ * memo, muxed id or numeric memo, see order-ref.ts), otherwise by its
+ * transaction hash (expected-hash paths).
  */
 export function lookupKeyFor(p: ObservedPayment): { memo: string } | { txHash: string } {
-  if (p.memoType === 'text' && isOrderMemo(p.memo)) return { memo: p.memo };
+  const ref = orderReference(p);
+  if (ref) return { memo: ref };
   return { txHash: p.txHash };
 }
+
+/** Operations that can credit the settlement account with USDC. */
+export const SUPPORTED_TYPES = new Set([
+  'payment',
+  'path_payment_strict_receive',
+  'path_payment_strict_send',
+  'account_merge',
+  // Classic operations as the RPC source names them, and contract transfers.
+  'sac_transfer',
+  'invoke_host_function',
+]);
 
 export interface EvaluateInput {
   payment: ObservedPayment;
@@ -86,14 +100,21 @@ export function evaluatePayment({ payment: p, order, settlementAccount, now }: E
   }
   if (p.to !== settlementAccount) return { decision: 'ignore', reason: 'not_to_settlement_account', receivedStroops: received };
   if (!p.successful) return { decision: 'ignore', reason: 'transaction_failed', receivedStroops: received };
-  // Contract transfers are reconciled from the RPC source in 1.3: kept, never delivered here.
-  if (p.type === 'invoke_host_function') return { decision: 'hold', reason: 'unsupported_operation', receivedStroops: received };
+  // Classic payments and contract transfers (SAC `transfer`, read from the RPC
+  // source) follow the same rules; nothing else credits USDC.
+  if (!SUPPORTED_TYPES.has(p.type)) return { decision: 'hold', reason: 'unsupported_operation', receivedStroops: received };
 
   const tiedByHash = !!order?.expectedTxHash && order.expectedTxHash === p.txHash;
   if (!tiedByHash) {
-    if (p.memoType === 'none' || p.memo === null || p.memo === '') return { decision: 'hold', reason: 'no_memo', receivedStroops: received };
-    if (p.memoType !== 'text') return { decision: 'hold', reason: 'memo_not_text', receivedStroops: received };
-    if (!order || order.memo !== p.memo) return { decision: 'hold', reason: 'unknown_memo', receivedStroops: received };
+    if (conflictingReferences(p)) return { decision: 'hold', reason: 'conflicting_reference', receivedStroops: received };
+    const ref = orderReference(p);
+    if (ref === null) {
+      const noMemo = p.memoType === 'none' || p.memo === null || p.memo === '';
+      if (noMemo && !p.muxedId) return { decision: 'hold', reason: 'no_memo', receivedStroops: received };
+      if (p.memoType !== 'text' && p.memoType !== 'id' && !p.muxedId) return { decision: 'hold', reason: 'memo_not_text', receivedStroops: received };
+      return { decision: 'hold', reason: 'unknown_memo', receivedStroops: received };
+    }
+    if (!order || order.memo !== ref) return { decision: 'hold', reason: 'unknown_memo', receivedStroops: received };
     if (order.expectedTxHash && order.expectedTxHash !== p.txHash) return { decision: 'hold', reason: 'hash_mismatch', receivedStroops: received };
   }
 

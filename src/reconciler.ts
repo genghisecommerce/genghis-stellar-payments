@@ -1,0 +1,275 @@
+import { describe, evaluatePayment, lookupKeyFor, MatchResult } from './match';
+import { IncomingDecision, LedgerStore, toView } from './ledger';
+import { fromHorizonRecord, ObservedPayment } from './observed-payment';
+import { StellarNetwork } from './networks';
+
+/**
+ * The payment listener's decisions, independent of where payments come from
+ * (Horizon page, Horizon stream, Stellar RPC events) and of the database
+ * (LedgerStore). Holds no key, never signs.
+ *
+ * Restart safety, the rules every source follows:
+ *  - each operation is recorded once per (network, operation id), inside the
+ *    same transaction as the order's move to `paid`: a crash before commit
+ *    leaves nothing, a replay after commit records nothing;
+ *  - a source's cursor is saved only after what it covers has committed, and
+ *    never moves backwards: a crash replays, it never skips;
+ *  - fulfilment is released after commit, through a durable mark (`due` in the
+ *    payment's transaction, `released` after the hand-over). A release lost to a
+ *    crash is found by the sweep and handed over again, only for an order no
+ *    supplier was ever asked about, so nothing is bought twice.
+ */
+
+export type HttpGet = (url: string) => Promise<any>;
+export type Log = (msg: string) => void;
+/** Hands a paid order to fulfilment (ORDER_PAID). Called after commit. */
+export type OnPaid = (orderUuid: string) => void | Promise<void>;
+
+export interface ReconcilerSettings {
+  mode: 'shadow' | 'on';
+  network: StellarNetwork;
+  account: string;
+  horizonUrl: string;
+  /** STELLAR_DELIVER: a payment that pays an order releases fulfilment. */
+  deliver: boolean;
+}
+
+const DECISION: Record<Exclude<MatchResult['decision'], 'ignore'>, IncomingDecision> = {
+  attribute: 'attributed',
+  hold: 'held',
+  refund_due: 'refund_due',
+};
+
+/** How long after a request's expiry the sweep waits before closing it. */
+export const EXPIRY_GRACE_MS = 120_000;
+/** A release still `due` this long after payment is handed over again (if the order is untouched). */
+export const RELEASE_RETRY_AFTER_MS = 120_000;
+
+export interface TickResult {
+  seen: number;
+  recorded: number;
+  attributed: number;
+  held: number;
+  refundDue: number;
+  expired: number;
+  released: number;
+  cursor: string | null;
+}
+
+export interface ProcessResult {
+  decision: IncomingDecision | null;
+  /** The order this payment moved to `paid`, if any. */
+  paidOrder: string | null;
+}
+
+export class PaymentReconciler<T = unknown> {
+  constructor(
+    private readonly store: LedgerStore<T>,
+    private readonly settings: ReconcilerSettings,
+    private readonly http: HttpGet,
+    private readonly log: Log = () => undefined,
+    private readonly clock: () => Date = () => new Date(),
+    private readonly onPaid: OnPaid | null = null,
+  ) {}
+
+  /** Horizon polling: every new page of payments from the saved cursor, then the sweeps. */
+  async tick(maxPages = 10, opts: { horizon?: boolean } = {}): Promise<TickResult> {
+    const { network, account, horizonUrl } = this.settings;
+    const r: TickResult = { seen: 0, recorded: 0, attributed: 0, held: 0, refundDue: 0, expired: 0, released: 0, cursor: null };
+    if (opts.horizon !== false) {
+      let cursor = (await this.store.cursor(network, account)) ?? '0';
+      for (let page = 0; page < maxPages; page++) {
+        const url = `${horizonUrl}/accounts/${account}/payments?order=asc&limit=200&join=transactions&cursor=${encodeURIComponent(cursor)}`;
+        const body = await this.http(url);
+        const records: any[] = body?._embedded?.records ?? [];
+        if (records.length === 0) break;
+        for (const rec of records) {
+          r.seen++;
+          count(r, await this.horizonRecord(rec));
+          cursor = String(rec.paging_token ?? rec.id);
+        }
+        // Saved after the page: a crash replays it, and recordIncoming ignores replays.
+        await this.store.saveCursor(network, account, cursor);
+        if (records.length < 200) break;
+      }
+      r.cursor = cursor;
+    }
+    r.expired = await this.expire();
+    r.released = await this.releaseDue();
+    return r;
+  }
+
+  /** One record from the Horizon stream: decided, then the cursor saved past it. */
+  async streamRecord(rec: any): Promise<IncomingDecision | null> {
+    const outcome = await this.horizonRecord(rec);
+    const token = rec?.paging_token ?? rec?.id;
+    if (token !== undefined && token !== null) await this.store.saveCursor(this.settings.network, this.settings.account, String(token));
+    return outcome;
+  }
+
+  /**
+   * Applies one Horizon payments record. A record that cannot be read is held
+   * for a person and never stalls the source; a failure to decide a readable
+   * one (database down) throws, so the cursor stays before it and it is retried.
+   */
+  async horizonRecord(rec: any): Promise<IncomingDecision | null> {
+    let p: ObservedPayment | null;
+    try {
+      p = fromHorizonRecord(rec, this.settings.account);
+    } catch (e) {
+      this.log(`stellar record ${rec?.id} unreadable: ${(e as Error)?.message}`);
+      return this.holdUnreadable(rec);
+    }
+    return p ? (await this.process(p)).decision : null;
+  }
+
+  /** Applies one observed payment (any source). Returns the decision recorded, or null (ignored or already recorded). */
+  async process(p: ObservedPayment): Promise<ProcessResult> {
+    const { network, account, mode, deliver } = this.settings;
+    // Set inside the transaction, acted on only after it committed: fulfilment
+    // must never start for a payment whose record could still roll back.
+    let paid: { order: string; request: string } | null = null;
+    const decision = await this.store.transaction(async (t) => {
+      const key = lookupKeyFor(p);
+      const request = 'memo' in key ? await this.store.requestByMemo(key.memo, t) : await this.store.requestByTxHash(key.txHash, t);
+      let result = evaluatePayment({ payment: p, order: request ? toView(request) : null, settlementAccount: account, now: this.clock() });
+      if (result.decision === 'ignore') return null;
+      if (request && result.decision === 'attribute') {
+        // The order itself, now: still unpaid, still USD, still the price the request was issued for.
+        const order = await this.store.orderForPayment(request.order_uuid, mode === 'on', t);
+        const changed =
+          !order ||
+          ['paid', 'fulfilled', 'partially_fulfilled'].includes(order.status) ||
+          (order.currency ?? '').toUpperCase() !== 'USD' ||
+          order.final_amount !== request.price_usd;
+        if (changed) result = { decision: 'refund_due', reason: 'order_changed', receivedStroops: result.receivedStroops };
+      }
+      const decision = DECISION[result.decision];
+      // A request only counts as tied when the reference (or hash) actually matched it.
+      const tied = request && !['no_memo', 'memo_not_text', 'unknown_memo', 'hash_mismatch'].includes(result.reason) ? request : null;
+      const fresh = await this.store.recordIncoming(p, network, result.receivedStroops, decision, result.reason, tied, result.refundStroops, t);
+      if (!fresh) return null;
+      this.log(`stellar ${p.source ?? 'horizon'} ${p.txHash} op ${p.operationId}: ${describe(result)}${tied ? ` order ${tied.order_uuid}` : ''}`);
+
+      if (tied && result.decision === 'attribute') {
+        const paidAt = new Date(p.createdAt);
+        const moved = await this.store.transition(
+          tied.id,
+          tied.state,
+          'paid',
+          { paidTxHash: p.txHash, paidOperationId: p.operationId, paidAt, receivedStroops: result.receivedStroops },
+          t,
+        );
+        if (moved) {
+          await this.store.releaseHeldUnderpayments(tied.id, t);
+          if (mode === 'on') {
+            const synced = await this.store.syncOrderStatus(tied.order_uuid, 'paid', paidAt, t);
+            if (synced && deliver) {
+              await this.store.markReleaseDue(tied.id, t);
+              paid = { order: tied.order_uuid, request: tied.id };
+            }
+          }
+        }
+      } else if (tied && result.decision === 'hold' && result.reason === 'underpaid' && tied.state === 'awaiting_payment') {
+        const moved = await this.store.transition(tied.id, 'awaiting_payment', 'payment_seen', { receivedStroops: result.receivedStroops }, t);
+        if (moved && mode === 'on') await this.store.syncOrderStatus(tied.order_uuid, 'payment_seen', null, t);
+      }
+      return decision;
+    });
+    const done = paid as { order: string; request: string } | null;
+    if (done) await this.release(done.request, done.order);
+    return { decision, paidOrder: done?.order ?? null };
+  }
+
+  /** Hands the order to fulfilment, then marks the release done. A failure leaves it due for the sweep. */
+  private async release(requestId: string, orderUuid: string): Promise<boolean> {
+    if (!this.onPaid) {
+      this.log(`stellar order ${orderUuid}: deliver on but no fulfilment client; release stays due`);
+      return false;
+    }
+    try {
+      await this.onPaid(orderUuid);
+    } catch (e) {
+      this.log(`stellar order ${orderUuid}: ORDER_PAID emit failed: ${(e as Error)?.message}; release stays due`);
+      return false;
+    }
+    await this.store.markReleased(requestId);
+    this.log(`stellar order ${orderUuid}: fulfilment released (ORDER_PAID)`);
+    return true;
+  }
+
+  /** Releases lost to a crash or a failed emit: handed over again when the order is untouched. */
+  async releaseDue(): Promise<number> {
+    if (!this.settings.deliver || this.settings.mode !== 'on') return 0;
+    const due = await this.store.dueReleases(new Date(this.clock().getTime() - RELEASE_RETRY_AFTER_MS));
+    let n = 0;
+    for (const req of due) {
+      this.log(`stellar order ${req.order_uuid}: release still due after restart or failure, handing over again`);
+      if (await this.release(req.id, req.order_uuid)) n++;
+    }
+    return n;
+  }
+
+  /** Stores a record that could not be read as held (`invalid_record`), with whatever fields it has. */
+  private async holdUnreadable(rec: any): Promise<IncomingDecision | null> {
+    const { account } = this.settings;
+    const id = rec?.id ?? rec?.paging_token;
+    if (!id) return null;
+    const p: ObservedPayment = {
+      operationId: String(id),
+      txHash: typeof rec.transaction_hash === 'string' ? rec.transaction_hash.slice(0, 64) : 'unknown',
+      successful: rec.transaction_successful === true,
+      type: String(rec.type ?? 'unknown').slice(0, 64),
+      from: String(rec.from ?? rec.source_account ?? 'unknown').slice(0, 56),
+      to: account,
+      assetType: 'native',
+      assetCode: null,
+      assetIssuer: null,
+      amount: '0',
+      memoType: 'none',
+      memo: null,
+      createdAt: Number.isFinite(Date.parse(rec.created_at)) ? rec.created_at : this.clock().toISOString(),
+      source: 'horizon',
+    };
+    return this.holdInvalid(p);
+  }
+
+  /** Records `p` as held (`invalid_record`) for a person, with amount 0: never delivered. */
+  async holdInvalid(p: ObservedPayment): Promise<IncomingDecision | null> {
+    const fresh = await this.store.transaction((t) =>
+      this.store.recordIncoming({ ...p, to: this.settings.account }, this.settings.network, BigInt(0), 'held', 'invalid_record', null, undefined, t),
+    );
+    return fresh ? 'held' : null;
+  }
+
+  /**
+   * Open requests past expiry plus a grace for source lag (a payment that made
+   * the deadline but is read late still pays): awaiting -> expired; underpaid
+   * (payment_seen) -> refund due.
+   */
+  async expire(): Promise<number> {
+    const due = await this.store.expiredOpenRequests(new Date(this.clock().getTime() - EXPIRY_GRACE_MS));
+    let n = 0;
+    for (const req of due) {
+      const to = req.state === 'payment_seen' ? 'refund_due' : 'expired';
+      const moved = await this.store.transaction(async (t) => {
+        const ok = await this.store.transition(req.id, req.state, to, {}, t);
+        if (ok && to === 'refund_due') await this.store.releaseHeldUnderpayments(req.id, t);
+        return ok;
+      });
+      if (moved) {
+        n++;
+        this.log(`stellar request ${req.memo} order ${req.order_uuid}: ${req.state} -> ${to}`);
+      }
+    }
+    return n;
+  }
+}
+
+export function count(r: { recorded: number; attributed: number; held: number; refundDue: number }, outcome: IncomingDecision | null): void {
+  if (!outcome) return;
+  r.recorded++;
+  if (outcome === 'attributed') r.attributed++;
+  else if (outcome === 'held') r.held++;
+  else if (outcome === 'refund_due') r.refundDue++;
+}
