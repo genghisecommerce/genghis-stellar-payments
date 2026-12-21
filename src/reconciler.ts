@@ -294,9 +294,19 @@ export class PaymentReconciler<T = unknown> {
     return n;
   }
 
-  /** "ALERT " once a paid order has waited for its hand-over longer than RELEASE_ALERT_AFTER_MS. */
+  private readonly alerted = new Map<string, number>();
+
+  /**
+   * "ALERT " once a paid order has waited for its hand-over longer than
+   * RELEASE_ALERT_AFTER_MS, at most once per that interval per order.
+   */
   private late(req: RequestRow, now: number): string {
-    return req.paid_at && now - new Date(req.paid_at).getTime() > RELEASE_ALERT_AFTER_MS ? 'ALERT ' : '';
+    if (!req.paid_at || now - new Date(req.paid_at).getTime() <= RELEASE_ALERT_AFTER_MS) return '';
+    const last = this.alerted.get(req.order_uuid);
+    if (last !== undefined && now - last < RELEASE_ALERT_AFTER_MS) return '';
+    if (this.alerted.size > 1000) this.alerted.clear();
+    this.alerted.set(req.order_uuid, now);
+    return 'ALERT ';
   }
 
   /** Stores a record that could not be read as held (`invalid_record`), with whatever fields it has. */
