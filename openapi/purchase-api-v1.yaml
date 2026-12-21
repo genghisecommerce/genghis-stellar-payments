@@ -53,7 +53,7 @@ paths:
         '400': { $ref: '#/components/responses/Error', description: idempotency_key_required }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Error', description: idempotency_key_reused }
-        '422': { $ref: '#/components/responses/Error', description: 'product_id_invalid, quantity_invalid, payer_invalid, return_account_invalid, payer_not_found, payer_no_usdc_trustline, product_unavailable, out_of_stock' }
+        '422': { $ref: '#/components/responses/Error', description: 'product_id_invalid, quantity_invalid, payer_invalid, return_account_invalid, payer_not_found, payer_no_usdc_trustline, product_unavailable, out_of_stock, over_order_limit (one order is at most 1000 USD; limit_usd included), over_daily_limit (the key''s 24-hour limit; limit_usd and spent_usd included)' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /orders/{order_id}:
     get:
@@ -80,7 +80,14 @@ paths:
         to about 25 seconds for delivery.
         - 200 with `status: read`: the codes are in the response, and they count as read.
         - 202 with `status: not_ready` or `held`: call `/code` later.
-      parameters: [ { $ref: '#/components/parameters/OrderId' } ]
+        - 504 `outcome_unknown`: Stellar gave no answer in time. The transaction may still
+          land; poll `GET /orders/{order_id}` and never sign a second payment for the order
+          until it shows `expired`.
+        Send an `Idempotency-Key` header to be able to read the codes again with `/code`
+        if this answer is lost.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/ReadKey' }
       requestBody:
         required: true
         content:
@@ -93,19 +100,28 @@ paths:
       responses:
         '200': { description: 'Paid and delivered: codes included', content: { application/json: { schema: { $ref: '#/components/schemas/SubmitResult' } } } }
         '202': { description: 'Paid or being decided: code not in this response', content: { application/json: { schema: { $ref: '#/components/schemas/SubmitResult' } } } }
-        '400': { $ref: '#/components/responses/Error', description: 'transaction_failed (Stellar refused it; result_codes included)' }
+        '400': { $ref: '#/components/responses/Error', description: 'transaction_failed (Stellar refused it; result_codes and tx_hash included)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error', description: order_not_found }
         '409': { $ref: '#/components/responses/Error', description: 'order_not_payable (state included), no_payment_request' }
         '422': { $ref: '#/components/responses/Error', description: 'signed_xdr_<reason>: unreadable, not_signed, bad_signature, operations, operation_type, destination, asset, amount, memo, time_bounds' }
         '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Error', description: 'stellar_busy: Stellar refused to take the transaction now; nothing was sent, try again' }
+        '504': { $ref: '#/components/responses/Error', description: 'outcome_unknown: no answer from Stellar in time; the transaction may still land (tx_hash included). Poll the order.' }
   /orders/{order_id}/code:
     post:
       operationId: readCode
       summary: Read the code, once
-      description: The first call after delivery returns the codes and marks them read. Every later call returns 410. While the order is not delivered, 409 with `status` not_ready or held.
+      description: |
+        The first call after delivery returns the codes and marks them read. A later call
+        with the same key and the same `Idempotency-Key` as that first read, within 15
+        minutes, returns them again with `repeat: true` (for an answer lost on the way).
+        Every other later call returns 410. While the order is not delivered, 409 with
+        `status` not_ready or held. An order whose delivery failed shows state
+        `refund_due` and never returns a code.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/ReadKey' }
         - name: wait
           in: query
           description: Seconds to wait for delivery before answering (0-25).
@@ -143,7 +159,7 @@ paths:
                   return_account: { $ref: '#/components/schemas/StellarAccount' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error', description: order_not_found }
-        '409': { $ref: '#/components/responses/Error', description: already_refunded }
+        '409': { $ref: '#/components/responses/Error', description: 'already_refunded; return_account_frozen (once a payment is seen the account can be declared once, if it was not, and never changed)' }
         '422': { $ref: '#/components/responses/Error', description: 'account_required, account_invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 components:
@@ -151,8 +167,14 @@ components:
     integratorKey:
       type: http
       scheme: bearer
-      description: '`Authorization: Bearer gxk_test_` + 32 letters and digits. Shown once when issued; Genghis stores only its SHA-256. Every answer carries `X-RateLimit-Limit` and `X-RateLimit-Remaining` (requests per minute for the key, and left in this minute).'
+      description: '`Authorization: Bearer gxk_test_` + 32 letters and digits. Shown once when issued; Genghis stores only its SHA-256. Every answer carries `X-RateLimit-Limit` and `X-RateLimit-Remaining` (requests per minute for the key, and left in this minute). More than 20 requests a minute without a valid key from one address get 429 until the minute ends.'
   parameters:
+    ReadKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 'Optional, 1-128 of `A-Z a-z 0-9 _ . : -`. Lets the same key read the codes again within 15 minutes if the first answer was lost.'
+      schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
     OrderId:
       name: order_id
       in: path
@@ -217,6 +239,7 @@ components:
               reason: { type: string }
               ledger_at: { type: string, format: date-time }
         code: { type: object, properties: { available: { type: boolean }, read_at: { type: [string, 'null'], format: date-time } } }
+        delivery_failed: { type: boolean, description: 'Delivery gave up and the order moved to refund_due; no code will leave it.' }
         return_account: { type: [string, 'null'] }
         created_at: { type: string, format: date-time }
     PaymentRequest:
@@ -252,6 +275,7 @@ components:
       properties:
         order_id: { type: string, format: uuid }
         status: { type: string, enum: [read, already_read, not_ready, held] }
+        repeat: { type: boolean, description: 'True when the codes are a repeat of a read whose answer was lost (same key, same Idempotency-Key, within 15 minutes).' }
         state: { type: string }
         codes:
           type: array

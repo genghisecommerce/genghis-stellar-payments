@@ -15,15 +15,25 @@ import { StellarNetwork } from './networks';
  *  - a source's cursor is saved only after what it covers has committed, and
  *    never moves backwards: a crash replays, it never skips;
  *  - fulfilment is released after commit, through a durable mark (`due` in the
- *    payment's transaction, `released` after the hand-over). A release lost to a
- *    crash is found by the sweep and handed over again, only for an order no
- *    supplier was ever asked about, so nothing is bought twice.
+ *    payment's transaction, `releasing` while one hand-over is claimed,
+ *    `released` once it is confirmed). A hand-over is never sent twice while
+ *    one is in flight. One lost to a crash, or whose send timed out, is handed
+ *    over again only when its order is still untouched by fulfilment (no
+ *    supplier asked, no code on a line, not queued by a pause) well after the
+ *    claim, so nothing is bought twice.
  */
 
 export type HttpGet = (url: string) => Promise<any>;
 export type Log = (msg: string) => void;
-/** Hands a paid order to fulfilment (ORDER_PAID). Called after commit. */
-export type OnPaid = (orderUuid: string) => void | Promise<void>;
+/**
+ * Hands a paid order to fulfilment (ORDER_PAID). Called after commit, at most
+ * once per claim. Throw HandOverOutcomeUnknown when the send may have arrived
+ * (a timeout); any other throw means nothing reached fulfilment.
+ */
+export type OnPaid = (orderUuid: string, requestId: string) => void | Promise<void>;
+
+/** The hand-over may or may not have reached fulfilment (a send that timed out). */
+export class HandOverOutcomeUnknown extends Error {}
 
 export interface ReconcilerSettings {
   mode: 'shadow' | 'on';
@@ -44,6 +54,12 @@ const DECISION: Record<Exclude<MatchResult['decision'], 'ignore'>, IncomingDecis
 export const EXPIRY_GRACE_MS = 120_000;
 /** A release still `due` this long after payment is handed over again (if the order is untouched). */
 export const RELEASE_RETRY_AFTER_MS = 120_000;
+/**
+ * A claimed hand-over never confirmed this long after its claim: confirmed when
+ * fulfilment has touched the order, else handed over again (Fable review of
+ * #429, M4: never while the first may still be on its way).
+ */
+export const CLAIM_STALE_AFTER_MS = 600_000;
 
 export interface TickResult {
   seen: number;
@@ -181,16 +197,26 @@ export class PaymentReconciler<T = unknown> {
     return { decision, paidOrder: done?.order ?? null };
   }
 
-  /** Hands the order to fulfilment, then marks the release done. A failure leaves it due for the sweep. */
+  /**
+   * Claims the hand-over, sends it, then marks it released. A send that surely
+   * failed gives the claim back (due again, for the sweep); one whose outcome
+   * is unknown keeps it, and staleClaims decides later.
+   */
   private async release(requestId: string, orderUuid: string): Promise<boolean> {
     if (!this.onPaid) {
       this.log(`stellar order ${orderUuid}: deliver on but no fulfilment client; release stays due`);
       return false;
     }
+    if (!(await this.store.claimRelease(requestId, this.clock()))) return false;
     try {
-      await this.onPaid(orderUuid);
+      await this.onPaid(orderUuid, requestId);
     } catch (e) {
+      if (e instanceof HandOverOutcomeUnknown) {
+        this.log(`stellar order ${orderUuid}: ORDER_PAID outcome unknown (${e.message}); checked again after ${CLAIM_STALE_AFTER_MS / 60_000} min`);
+        return false;
+      }
       this.log(`stellar order ${orderUuid}: ORDER_PAID emit failed: ${(e as Error)?.message}; release stays due`);
+      await this.store.unclaimRelease(requestId);
       return false;
     }
     await this.store.markReleased(requestId);
@@ -198,11 +224,24 @@ export class PaymentReconciler<T = unknown> {
     return true;
   }
 
-  /** Releases lost to a crash or a failed emit: handed over again when the order is untouched. */
+  /**
+   * Releases lost to a crash or a failed emit: handed over again when the order
+   * is untouched. Claims never confirmed: confirmed when fulfilment touched the
+   * order, else handed over again (the first never arrived).
+   */
   async releaseDue(): Promise<number> {
     if (!this.settings.deliver || this.settings.mode !== 'on') return 0;
-    const due = await this.store.dueReleases(new Date(this.clock().getTime() - RELEASE_RETRY_AFTER_MS));
+    const now = this.clock().getTime();
     let n = 0;
+    for (const { request, touched } of await this.store.staleClaims(new Date(now - CLAIM_STALE_AFTER_MS))) {
+      if (touched) {
+        if (await this.store.markReleased(request.id)) this.log(`stellar order ${request.order_uuid}: hand-over confirmed by fulfilment, released`);
+        continue;
+      }
+      this.log(`stellar order ${request.order_uuid}: hand-over claimed but untouched by fulfilment, handing over again`);
+      if ((await this.store.unclaimRelease(request.id)) && (await this.release(request.id, request.order_uuid))) n++;
+    }
+    const due = await this.store.dueReleases(new Date(now - RELEASE_RETRY_AFTER_MS));
     for (const req of due) {
       this.log(`stellar order ${req.order_uuid}: release still due after restart or failure, handing over again`);
       if (await this.release(req.id, req.order_uuid)) n++;

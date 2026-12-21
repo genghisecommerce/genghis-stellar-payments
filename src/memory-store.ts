@@ -173,11 +173,32 @@ export class MemoryLedgerStore implements LedgerStore<symbol> {
     if (r && !r.release_state) r.release_state = 'due';
   }
 
-  async markReleased(requestId: string): Promise<boolean> {
+  async claimRelease(requestId: string, at: Date): Promise<boolean> {
     const r = this.state.requests[requestId];
     if (!r || r.release_state !== 'due') return false;
+    r.release_state = 'releasing';
+    r.release_claimed_at = at;
+    return true;
+  }
+
+  async unclaimRelease(requestId: string): Promise<boolean> {
+    const r = this.state.requests[requestId];
+    if (!r || r.release_state !== 'releasing') return false;
+    r.release_state = 'due';
+    return true;
+  }
+
+  async markReleased(requestId: string): Promise<boolean> {
+    const r = this.state.requests[requestId];
+    if (!r || r.release_state !== 'releasing') return false;
     r.release_state = 'released';
     return true;
+  }
+
+  async staleClaims(claimedBefore: Date): Promise<Array<{ request: RequestRow; touched: boolean }>> {
+    return Object.values(this.state.requests)
+      .filter((r) => r.release_state === 'releasing' && r.release_claimed_at && new Date(r.release_claimed_at) < claimedBefore)
+      .map((r) => ({ request: r, touched: !!this.state.orders[r.order_uuid]?.touched }));
   }
 
   async dueReleases(paidBefore: Date): Promise<RequestRow[]> {

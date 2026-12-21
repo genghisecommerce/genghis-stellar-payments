@@ -2,7 +2,7 @@ import { LedgerStore } from './ledger';
 import { MemoryLedgerStore } from './memory-store';
 import { USDC_ISSUER } from './networks';
 import { ObservedPayment } from './observed-payment';
-import { PaymentReconciler, ReconcilerSettings, RELEASE_RETRY_AFTER_MS } from './reconciler';
+import { CLAIM_STALE_AFTER_MS, HandOverOutcomeUnknown, PaymentReconciler, ReconcilerSettings, RELEASE_RETRY_AFTER_MS } from './reconciler';
 
 /**
  * Deliverable 1.3, completion check: "restarting the listener in the middle of
@@ -152,8 +152,8 @@ async function runWithRestarts(w: World, crashAt: number, pages = 1) {
       restarts++;
     }
   }
-  // Later: the sweep hands over a release lost to the crash.
-  now = new Date(T0.getTime() + RELEASE_RETRY_AFTER_MS + 300_000);
+  // Later: the sweep hands over a release lost to the crash (a claim lost too).
+  now = new Date(T0.getTime() + Math.max(RELEASE_RETRY_AFTER_MS, CLAIM_STALE_AFTER_MS) + 300_000);
   await listener(w, new CrashPlan(0), clock).tick(pages);
   return restarts;
 }
@@ -242,5 +242,43 @@ describe('listener restart in the middle of a payment (deliverable 1.3, public t
     now = new Date(T0.getTime() + RELEASE_RETRY_AFTER_MS + 300_000);
     await listener(w, new CrashPlan(0), () => now).tick();
     expect(w.handedOver).toHaveLength(1);
+  });
+
+  it('a hand-over whose send timed out is not sent again while it may still arrive (Fable review of #429, M4)', async () => {
+    const w = world(1);
+    let now = T0;
+    let sends = 0;
+    // The send times out, but the event did reach fulfilment, which takes a while to start.
+    const timedOut = new PaymentReconciler(w.store, settings, horizon(w.records), () => undefined, () => now, async (uuid) => {
+      sends++;
+      w.handedOver.push(uuid);
+      throw new HandOverOutcomeUnknown('timeout');
+    });
+    await timedOut.tick();
+    expect(w.store.request(w.requests[0]).release_state).toBe('releasing');
+    // Past the due-retry delay, before the claim is stale: nothing is sent again.
+    now = new Date(T0.getTime() + RELEASE_RETRY_AFTER_MS + 60_000);
+    await listener(w, new CrashPlan(0), () => now).tick();
+    expect(sends).toBe(1);
+    expect(w.handedOver).toHaveLength(1);
+    // Fulfilment started meanwhile: the stale claim is confirmed, not sent again.
+    w.store.touch(w.orders[0]);
+    now = new Date(T0.getTime() + CLAIM_STALE_AFTER_MS + 60_000);
+    await listener(w, new CrashPlan(0), () => now).tick();
+    expect(w.handedOver).toHaveLength(1);
+    expect(w.store.request(w.requests[0]).release_state).toBe('released');
+  });
+
+  it('a hand-over claimed and never sent (crash) is sent once the claim is stale', async () => {
+    const w = world(1);
+    let now = T0;
+    const r = new PaymentReconciler(w.store, settings, horizon(w.records), () => undefined, () => now, async () => {
+      throw new HandOverOutcomeUnknown('process died before the send');
+    });
+    await r.tick();
+    now = new Date(T0.getTime() + CLAIM_STALE_AFTER_MS + 60_000);
+    await listener(w, new CrashPlan(0), () => now).tick();
+    assertExactlyOnce(w);
+    expect(w.store.request(w.requests[0]).release_state).toBe('released');
   });
 });

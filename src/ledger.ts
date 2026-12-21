@@ -27,8 +27,13 @@ export interface RequestRow {
   paid_at: Date | null;
   created_at: Date;
   state_changed_at: Date;
-  /** Fulfilment release (1.3): null, `due` (paid, not yet handed to fulfilment) or `released`. */
-  release_state?: 'due' | 'released' | null;
+  /**
+   * Fulfilment release (1.3): null; `due` (paid, not yet handed to fulfilment);
+   * `releasing` (a hand-over was claimed at `release_claimed_at`, not yet
+   * confirmed); `released`.
+   */
+  release_state?: 'due' | 'releasing' | 'released' | null;
+  release_claimed_at?: Date | string | null;
 }
 
 export type IncomingDecision = 'attributed' | 'held' | 'refund_due' | 'refunded';
@@ -94,7 +99,14 @@ export interface LedgerStore<T = unknown> {
   expiredOpenRequests(before: Date, limit?: number): Promise<RequestRow[]>;
   /** Marks the paid request's fulfilment release as due, inside the payment's transaction. */
   markReleaseDue(requestId: string, t: T): Promise<void>;
-  /** Marks it released. False when it was not due (someone else released it). */
+  /**
+   * Claims the hand-over: `due` -> `releasing`, stamped `at`. True for one
+   * caller only; a release in flight is never handed over a second time.
+   */
+  claimRelease(requestId: string, at: Date): Promise<boolean>;
+  /** The send surely failed (nothing reached fulfilment): `releasing` -> `due`. */
+  unclaimRelease(requestId: string): Promise<boolean>;
+  /** Marks it released (`releasing` -> `released`). False when it was not claimed. */
   markReleased(requestId: string): Promise<boolean>;
   /**
    * Paid requests whose release is still due, paid before `paidBefore`, and
@@ -102,6 +114,12 @@ export interface LedgerStore<T = unknown> {
    * never buy twice).
    */
   dueReleases(paidBefore: Date, limit?: number): Promise<RequestRow[]>;
+  /**
+   * Hand-overs claimed before `claimedBefore` and never confirmed (a crash, or
+   * a send whose outcome is unknown), each with whether fulfilment has touched
+   * its order since (a supplier asked, a code on a line, a pause queue row).
+   */
+  staleClaims(claimedBefore: Date, limit?: number): Promise<Array<{ request: RequestRow; touched: boolean }>>;
   cursor(network: string, account: string): Promise<string | null>;
   /** Never moves a cursor backwards. */
   saveCursor(network: string, account: string, cursor: string): Promise<void>;
