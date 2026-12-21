@@ -84,7 +84,8 @@ paths:
           land; poll `GET /orders/{order_id}` and never sign a second payment for the order
           until it shows `expired`.
         The `Idempotency-Key` header is required: if this answer is lost, `/code` with
-        the same key returns the codes again within 15 minutes.
+        the same key returns the codes again within 15 minutes. Sending the same signed
+        transaction again after it was decided returns the same answer, never a second payment.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
         - name: Idempotency-Key
@@ -164,7 +165,7 @@ paths:
                   return_account: { $ref: '#/components/schemas/StellarAccount' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error', description: order_not_found }
-        '409': { $ref: '#/components/responses/Error', description: 'already_refunded; return_account_frozen (once a payment is seen the account can be neither declared nor changed: a refund goes to the account declared by then or, with none, to the account that paid)' }
+        '409': { $ref: '#/components/responses/Error', description: 'already_refunded; return_account_frozen (once a payment is seen the account can be neither declared nor changed: a refund goes to the account declared by then or, with none, to the account that paid. An account declared after the order was created is confirmed with the key's contact before any refund goes there)' }
         '422': { $ref: '#/components/responses/Error', description: 'account_required, account_invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 components:

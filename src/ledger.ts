@@ -120,11 +120,10 @@ export interface LedgerStore<T = unknown> {
    * never buy twice).
    */
   dueReleases(paidBefore: Date, limit?: number): Promise<RequestRow[]>;
-  /**
-   * Due releases whose order fulfilment already touched (delivered another
-   * way): marked released, never handed over. Returns their orders.
-   */
-  settleTouchedDue(limit?: number): Promise<string[]>;
+  /** Paid requests whose release is due but whose order fulfilment already touched (delivered another way). */
+  touchedDue(limit?: number): Promise<RequestRow[]>;
+  /** `due` -> `released` without a hand-over (the order was delivered another way). */
+  settleDue(requestId: string): Promise<boolean>;
   /**
    * Hand-overs of paid requests claimed before `claimedBefore` and never
    * confirmed (a crash, or a send whose outcome is unknown), each with whether

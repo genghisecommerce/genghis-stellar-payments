@@ -1,5 +1,5 @@
 import { describe, evaluatePayment, lookupKeyFor, MatchResult } from './match';
-import { IncomingDecision, LedgerStore, toView } from './ledger';
+import { IncomingDecision, LedgerStore, RequestRow, toView } from './ledger';
 import { fromHorizonRecord, ObservedPayment } from './observed-payment';
 import { StellarNetwork } from './networks';
 
@@ -70,6 +70,8 @@ export const RELEASE_RETRY_AFTER_MS = 120_000;
  * #429, M4: never while the first may still be on its way).
  */
 export const CLAIM_STALE_AFTER_MS = 600_000;
+/** A paid order still not handed over after this long is logged as an ALERT on every sweep. */
+export const RELEASE_ALERT_AFTER_MS = 15 * 60_000;
 
 export interface TickResult {
   seen: number;
@@ -267,18 +269,34 @@ export class PaymentReconciler<T = unknown> {
         if (await this.store.markReleased(request.id, seen)) this.log(`stellar order ${request.order_uuid}: hand-over confirmed by fulfilment, released`);
         continue;
       }
-      this.log(`stellar order ${request.order_uuid}: hand-over claimed but untouched by fulfilment, handing over again`);
+      this.log(`${this.late(request, now)}stellar order ${request.order_uuid}: hand-over claimed but untouched by fulfilment, handing over again`);
       if (await this.release(request.id, request.order_uuid, seen)) n++;
     }
-    for (const order of await this.store.settleTouchedDue()) {
-      this.log(`stellar order ${order}: release was due but fulfilment already touched the order; marked released, not handed over`);
+    // Delivered another way while the release was due: the paid step still
+    // runs (a shop order gets its Woo status and Points), then it is settled
+    // without a hand-over.
+    for (const req of await this.store.touchedDue()) {
+      if (this.handOver?.prepare) {
+        try {
+          await this.handOver.prepare(req.order_uuid, req.id);
+        } catch (e) {
+          this.log(`${this.late(req, now)}stellar order ${req.order_uuid}: delivered another way, paid step not done yet (${(e as Error)?.message})`);
+          continue;
+        }
+      }
+      if (await this.store.settleDue(req.id)) this.log(`stellar order ${req.order_uuid}: release was due but fulfilment already touched the order; marked released, not handed over`);
     }
     const due = await this.store.dueReleases(new Date(now - RELEASE_RETRY_AFTER_MS));
     for (const req of due) {
-      this.log(`stellar order ${req.order_uuid}: release still due after restart or failure, handing over again`);
+      this.log(`${this.late(req, now)}stellar order ${req.order_uuid}: release still due after restart or failure, handing over again`);
       if (await this.release(req.id, req.order_uuid)) n++;
     }
     return n;
+  }
+
+  /** "ALERT " once a paid order has waited for its hand-over longer than RELEASE_ALERT_AFTER_MS. */
+  private late(req: RequestRow, now: number): string {
+    return req.paid_at && now - new Date(req.paid_at).getTime() > RELEASE_ALERT_AFTER_MS ? 'ALERT ' : '';
   }
 
   /** Stores a record that could not be read as held (`invalid_record`), with whatever fields it has. */

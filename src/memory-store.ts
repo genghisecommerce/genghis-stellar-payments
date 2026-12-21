@@ -214,15 +214,17 @@ export class MemoryLedgerStore implements LedgerStore<symbol> {
     );
   }
 
-  async settleTouchedDue(): Promise<string[]> {
-    const out: string[] = [];
-    for (const r of Object.values(this.state.requests)) {
-      if (r.release_state === 'due' && r.state === 'paid' && this.state.orders[r.order_uuid]?.touched) {
-        r.release_state = 'released';
-        out.push(r.order_uuid);
-      }
-    }
-    return out;
+  async touchedDue(): Promise<RequestRow[]> {
+    return Object.values(this.state.requests)
+      .filter((r) => r.release_state === 'due' && r.state === 'paid' && this.state.orders[r.order_uuid]?.touched)
+      .map((r) => ({ ...r }));
+  }
+
+  async settleDue(requestId: string): Promise<boolean> {
+    const r = this.state.requests[requestId];
+    if (!r || r.release_state !== 'due') return false;
+    r.release_state = 'released';
+    return true;
   }
 
   async cursor(network: string, account: string): Promise<string | null> {
