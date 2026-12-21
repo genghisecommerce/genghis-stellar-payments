@@ -8,7 +8,8 @@
 //
 // buy: creates an order for the payer's account, signs the unsigned transaction
 // Genghis returns, submits it, and prints the outcome: the code is returned in
-// the submit response (or read once with /code), and a second read gives 410.
+// the submit response (or read once with /code), and a second read without
+// the submit's Idempotency-Key gives 410.
 // With --contract the order is paid instead by a Stellar Asset Contract
 // `transfer` to the order's muxed address (no memo, as contract calls allow
 // none): the code is then read once Genghis's listener has seen the transfer.
@@ -156,7 +157,10 @@ async function buy(productId, opts) {
     if (Buffer.from(tx.hash()).toString('hex') !== order.transaction.hash) throw new Error('transaction hash does not match: refusing to sign');
     tx.sign(payer);
     const t0 = Date.now();
-    const sub = step('submit', await call('POST', `/orders/${order.order_id}/submit`, { signed_xdr: tx.toXDR() }));
+    // An Idempotency-Key on submit (required): if this answer is lost, /code
+    // with the same key returns the codes again within 15 minutes.
+    const readKey = `${idem}-submit`;
+    const sub = step('submit', await call('POST', `/orders/${order.order_id}/submit`, { signed_xdr: tx.toXDR() }, { 'idempotency-key': readKey }));
     run.tx_hash = sub.body.tx_hash;
     run.seconds_submit_to_response = Math.round((Date.now() - t0) / 100) / 10;
     if (sub.status === 200) codeRead = sub;

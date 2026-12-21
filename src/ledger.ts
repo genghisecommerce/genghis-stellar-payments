@@ -104,10 +104,16 @@ export interface LedgerStore<T = unknown> {
    * caller only; a release in flight is never handed over a second time.
    */
   claimRelease(requestId: string, at: Date): Promise<boolean>;
-  /** The send surely failed (nothing reached fulfilment): `releasing` -> `due`. */
-  unclaimRelease(requestId: string): Promise<boolean>;
-  /** Marks it released (`releasing` -> `released`). False when it was not claimed. */
-  markReleased(requestId: string): Promise<boolean>;
+  /**
+   * Takes over a stale claim in one compare-and-swap: only while it is still
+   * `releasing` with exactly the claim time `seen`, restamped `at`. Two
+   * processes that saw the same stale claim: one wins, the other sends nothing.
+   */
+  reclaimRelease(requestId: string, seen: Date, at: Date): Promise<boolean>;
+  /** The send surely failed (nothing reached fulfilment): `releasing` -> `due`, only for the claim made `at`. */
+  unclaimRelease(requestId: string, at: Date): Promise<boolean>;
+  /** Marks it released (`releasing` -> `released`), only for the claim made `at`. False otherwise. */
+  markReleased(requestId: string, at: Date): Promise<boolean>;
   /**
    * Paid requests whose release is still due, paid before `paidBefore`, and
    * whose order no supplier was ever asked about (so a second release can
@@ -115,9 +121,15 @@ export interface LedgerStore<T = unknown> {
    */
   dueReleases(paidBefore: Date, limit?: number): Promise<RequestRow[]>;
   /**
-   * Hand-overs claimed before `claimedBefore` and never confirmed (a crash, or
-   * a send whose outcome is unknown), each with whether fulfilment has touched
-   * its order since (a supplier asked, a code on a line, a pause queue row).
+   * Due releases whose order fulfilment already touched (delivered another
+   * way): marked released, never handed over. Returns their orders.
+   */
+  settleTouchedDue(limit?: number): Promise<string[]>;
+  /**
+   * Hand-overs of paid requests claimed before `claimedBefore` and never
+   * confirmed (a crash, or a send whose outcome is unknown), each with whether
+   * fulfilment has touched its order since (a supplier asked, a code on a
+   * line, a pause queue row: each exists only once ORDER_PAID arrived).
    */
   staleClaims(claimedBefore: Date, limit?: number): Promise<Array<{ request: RequestRow; touched: boolean }>>;
   cursor(network: string, account: string): Promise<string | null>;

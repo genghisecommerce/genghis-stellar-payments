@@ -83,11 +83,15 @@ paths:
         - 504 `outcome_unknown`: Stellar gave no answer in time. The transaction may still
           land; poll `GET /orders/{order_id}` and never sign a second payment for the order
           until it shows `expired`.
-        Send an `Idempotency-Key` header to be able to read the codes again with `/code`
-        if this answer is lost.
+        The `Idempotency-Key` header is required: if this answer is lost, `/code` with
+        the same key returns the codes again within 15 minutes.
       parameters:
         - { $ref: '#/components/parameters/OrderId' }
-        - { $ref: '#/components/parameters/ReadKey' }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: '1-128 of `A-Z a-z 0-9 _ . : -`. Lets the same key read the codes again within 15 minutes if this answer is lost.'
+          schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
       requestBody:
         required: true
         content:
@@ -100,7 +104,7 @@ paths:
       responses:
         '200': { description: 'Paid and delivered: codes included', content: { application/json: { schema: { $ref: '#/components/schemas/SubmitResult' } } } }
         '202': { description: 'Paid or being decided: code not in this response', content: { application/json: { schema: { $ref: '#/components/schemas/SubmitResult' } } } }
-        '400': { $ref: '#/components/responses/Error', description: 'transaction_failed (Stellar refused it; result_codes and tx_hash included)' }
+        '400': { $ref: '#/components/responses/Error', description: 'idempotency_key_required; transaction_failed (Stellar refused it and it is not in a ledger; result_codes and tx_hash included)' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error', description: order_not_found }
         '409': { $ref: '#/components/responses/Error', description: 'order_not_payable (state included), no_payment_request' }
@@ -130,13 +134,14 @@ paths:
         '200': { description: The codes, content: { application/json: { schema: { $ref: '#/components/schemas/CodeResult' } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error', description: order_not_found }
+        '400': { $ref: '#/components/responses/Error', description: 'idempotency_key_invalid (a malformed Idempotency-Key)' }
         '409': { description: 'Not delivered yet (not_ready) or held for review (held)', content: { application/json: { schema: { $ref: '#/components/schemas/CodeResult' } } } }
         '410': { description: Already read, content: { application/json: { schema: { $ref: '#/components/schemas/CodeResult' } } } }
         '429': { $ref: '#/components/responses/RateLimited' }
   /orders/{order_id}/return-account:
     put:
       operationId: setReturnAccount
-      summary: Declare the Stellar account a refund goes back to
+      summary: Declare the Stellar account a refund goes back to (before paying)
       parameters: [ { $ref: '#/components/parameters/OrderId' } ]
       requestBody:
         required: true
@@ -159,7 +164,7 @@ paths:
                   return_account: { $ref: '#/components/schemas/StellarAccount' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error', description: order_not_found }
-        '409': { $ref: '#/components/responses/Error', description: 'already_refunded; return_account_frozen (once a payment is seen the account can be declared once, if it was not, and never changed)' }
+        '409': { $ref: '#/components/responses/Error', description: 'already_refunded; return_account_frozen (once a payment is seen the account can be neither declared nor changed: a refund goes to the account declared by then or, with none, to the account that paid)' }
         '422': { $ref: '#/components/responses/Error', description: 'account_required, account_invalid' }
         '429': { $ref: '#/components/responses/RateLimited' }
 components:
@@ -167,7 +172,7 @@ components:
     integratorKey:
       type: http
       scheme: bearer
-      description: '`Authorization: Bearer gxk_test_` + 32 letters and digits. Shown once when issued; Genghis stores only its SHA-256. Every answer carries `X-RateLimit-Limit` and `X-RateLimit-Remaining` (requests per minute for the key, and left in this minute). More than 20 requests a minute without a valid key from one address get 429 until the minute ends.'
+      description: '`Authorization: Bearer gxk_test_` + 32 letters and digits. Shown once when issued; Genghis stores only its SHA-256. Every answer carries `X-RateLimit-Limit` and `X-RateLimit-Remaining` (requests per minute for the key, and left in this minute). More than 20 requests a minute with no well-formed key from one address get 429 until the minute ends; more than 60 unknown well-formed keys likewise. A valid key is never refused because of them.'
   parameters:
     ReadKey:
       name: Idempotency-Key
@@ -209,7 +214,7 @@ components:
       required: [product_id]
       properties:
         product_id: { type: integer, minimum: 1, description: The Genghis product variation id. }
-        quantity: { type: integer, minimum: 1, maximum: 10, default: 1 }
+        quantity: { type: integer, minimum: 1, maximum: 1, default: 1, description: 'One card per order; several cards are several orders.' }
         payer:
           type: string
           description: The G... account that will pay. With it, the response carries the unsigned transaction. It must exist and hold a USDC trustline.

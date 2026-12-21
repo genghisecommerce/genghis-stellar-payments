@@ -238,7 +238,9 @@ describe('listener restart in the middle of a payment (deliverable 1.3, public t
       },
     );
     await r.tick();
-    expect(w.store.request(w.requests[0]).release_state).toBe('due');
+    // Fulfilment touched the order, so the sweep settles the due release
+    // instead of handing it over again.
+    expect(w.store.request(w.requests[0]).release_state).toBe('released');
     now = new Date(T0.getTime() + RELEASE_RETRY_AFTER_MS + 300_000);
     await listener(w, new CrashPlan(0), () => now).tick();
     expect(w.handedOver).toHaveLength(1);

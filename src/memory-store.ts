@@ -181,30 +181,48 @@ export class MemoryLedgerStore implements LedgerStore<symbol> {
     return true;
   }
 
-  async unclaimRelease(requestId: string): Promise<boolean> {
+  async reclaimRelease(requestId: string, seen: Date, at: Date): Promise<boolean> {
     const r = this.state.requests[requestId];
-    if (!r || r.release_state !== 'releasing') return false;
+    if (!r || r.release_state !== 'releasing' || !sameInstant(r.release_claimed_at, seen)) return false;
+    r.release_claimed_at = at;
+    return true;
+  }
+
+  async unclaimRelease(requestId: string, at: Date): Promise<boolean> {
+    const r = this.state.requests[requestId];
+    if (!r || r.release_state !== 'releasing' || !sameInstant(r.release_claimed_at, at)) return false;
     r.release_state = 'due';
     return true;
   }
 
-  async markReleased(requestId: string): Promise<boolean> {
+  async markReleased(requestId: string, at: Date): Promise<boolean> {
     const r = this.state.requests[requestId];
-    if (!r || r.release_state !== 'releasing') return false;
+    if (!r || r.release_state !== 'releasing' || !sameInstant(r.release_claimed_at, at)) return false;
     r.release_state = 'released';
     return true;
   }
 
   async staleClaims(claimedBefore: Date): Promise<Array<{ request: RequestRow; touched: boolean }>> {
     return Object.values(this.state.requests)
-      .filter((r) => r.release_state === 'releasing' && r.release_claimed_at && new Date(r.release_claimed_at) < claimedBefore)
-      .map((r) => ({ request: r, touched: !!this.state.orders[r.order_uuid]?.touched }));
+      .filter((r) => r.release_state === 'releasing' && r.state === 'paid' && r.release_claimed_at && new Date(r.release_claimed_at) < claimedBefore)
+      .map((r) => ({ request: { ...r }, touched: !!this.state.orders[r.order_uuid]?.touched }));
   }
 
   async dueReleases(paidBefore: Date): Promise<RequestRow[]> {
     return Object.values(this.state.requests).filter(
       (r) => r.release_state === 'due' && r.state === 'paid' && r.paid_at && new Date(r.paid_at) < paidBefore && !this.state.orders[r.order_uuid]?.touched,
     );
+  }
+
+  async settleTouchedDue(): Promise<string[]> {
+    const out: string[] = [];
+    for (const r of Object.values(this.state.requests)) {
+      if (r.release_state === 'due' && r.state === 'paid' && this.state.orders[r.order_uuid]?.touched) {
+        r.release_state = 'released';
+        out.push(r.order_uuid);
+      }
+    }
+    return out;
   }
 
   async cursor(network: string, account: string): Promise<string | null> {
@@ -215,4 +233,8 @@ export class MemoryLedgerStore implements LedgerStore<symbol> {
     const key = `${network}:${account}`;
     if (cursorAfter(cursor, this.state.cursors[key] ?? null)) this.state.cursors[key] = cursor;
   }
+}
+
+function sameInstant(a: Date | string | null | undefined, b: Date): boolean {
+  return !!a && new Date(a).getTime() === b.getTime();
 }
