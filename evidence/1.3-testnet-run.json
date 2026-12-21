@@ -1,0 +1,320 @@
+{
+  "deliverable": "SCF #46 1.3",
+  "network": "testnet",
+  "settlement_account": "GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO",
+  "order_system": "per-change test deployment of the Genghis order system (own database, Stellar testnet), branch feat/stellar-1-3-listener-api",
+  "product": {
+    "id": 990010,
+    "price_usd": "9.90",
+    "note": "test product; the code is a fake GENGHIS-TESTNET code from the test pool, masked here"
+  },
+  "ran_on": "2026-12-17",
+  "check_1_and_4_signed_xdr": {
+    "started_at": "2026-12-17T16:44:45.870Z",
+    "payer": "GD2XBK2DOWZWLWVFHAMQP7GIMCS3BCMUO2VY25SBGOWGV6DMT4G3RW6P",
+    "mode": "signed_xdr",
+    "steps": [
+      {
+        "step": "create",
+        "http": 201,
+        "body": {
+          "order_id": "a553903c-ea28-4979-b4b6-f72d0c10215e",
+          "state": "awaiting_payment",
+          "product": {
+            "id": 990010,
+            "name": "Banco Offerte USA - Banco Offerte USA 10 USD"
+          },
+          "quantity": 1,
+          "amount": {
+            "value": "9.90",
+            "currency": "USD"
+          },
+          "paid_tx_hash": null,
+          "payments": [],
+          "code": {
+            "available": false,
+            "read_at": null
+          },
+          "return_account": null,
+          "created_at": "2026-12-17T16:44:46.440Z",
+          "payment": {
+            "network": "testnet",
+            "network_passphrase": "Test SDF Network ; September 2015",
+            "destination": "GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO",
+            "destination_muxed": "MD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YWAAAAAABHRJXIEFNK",
+            "asset": {
+              "code": "USDC",
+              "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+            },
+            "amount": "9.9000000",
+            "amount_stroops": "99000000",
+            "memo": "GX331691841",
+            "memo_type": "text",
+            "expires_at": "2026-12-17T16:59:46.000Z",
+            "sep7_uri": "web+stellar:pay?destination=GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO&amount=9.9000000&asset_code=USDC&asset_issuer=GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5&memo=GX331691841&memo_type=MEMO_TEXT&network_passphrase=Test+SDF+Network+%3B+September+2015"
+          },
+          "transaction": {
+            "unsigned_xdr": "AAAAAgAAAAD1cKtDdbNl2qU4GQf8yGClsImUdquNdkEzrGr4bJ8NuAAAA+gAX9OBAAAADQAAAAEAAAAAAAAAAAAAAABrJBUCAAAAAQAAAAtHWDMzMTY5MTg0MQAAAAABAAAAAAAAAAEAAAAA+bLT7irepsWAFPGf5/SeO13Wpew+UI2Ua9i4z7B2fYsAAAABVVNEQwAAAABCPn0F8uyvv+wZKyFaPxvpau242OcCVKvjQT4CB95WsgAAAAAF5p7AAAAAAAAAAAA=",
+            "hash": "57fa254328e66a985ef00f898d7a430062305fdebd3ab3476b3cfa3fd7bac77f",
+            "network_passphrase": "Test SDF Network ; September 2015"
+          }
+        },
+        "at": "2026-12-17T16:44:46.491Z"
+      },
+      {
+        "step": "submit",
+        "http": 200,
+        "body": {
+          "tx_hash": "57fa254328e66a985ef00f898d7a430062305fdebd3ab3476b3cfa3fd7bac77f",
+          "ledger": 6300447,
+          "order_id": "a553903c-ea28-4979-b4b6-f72d0c10215e",
+          "status": "read",
+          "state": "delivered",
+          "codes": [
+            {
+              "line": "3",
+              "name": "Banco Offerte USA - Banco Offerte USA 10 USD",
+              "codes": [
+                "************0096"
+              ]
+            }
+          ]
+        },
+        "at": "2026-12-17T16:44:50.603Z"
+      },
+      {
+        "step": "code again",
+        "http": 410,
+        "body": {
+          "order_id": "a553903c-ea28-4979-b4b6-f72d0c10215e",
+          "status": "already_read",
+          "state": "delivered"
+        },
+        "at": "2026-12-17T16:44:50.825Z"
+      },
+      {
+        "step": "order",
+        "http": 200,
+        "body": {
+          "order_id": "a553903c-ea28-4979-b4b6-f72d0c10215e",
+          "state": "delivered",
+          "product": {
+            "id": 990010,
+            "name": "Banco Offerte USA - Banco Offerte USA 10 USD"
+          },
+          "quantity": 1,
+          "amount": {
+            "value": "9.90",
+            "currency": "USD"
+          },
+          "paid_tx_hash": "57fa254328e66a985ef00f898d7a430062305fdebd3ab3476b3cfa3fd7bac77f",
+          "payments": [
+            {
+              "tx_hash": "57fa254328e66a985ef00f898d7a430062305fdebd3ab3476b3cfa3fd7bac77f",
+              "amount": "9.9000000",
+              "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+              "decision": "attributed",
+              "reason": "exact",
+              "ledger_at": "2026-12-17T16:44:49.000Z"
+            }
+          ],
+          "code": {
+            "available": false,
+            "read_at": "2026-12-17T16:44:50.689Z"
+          },
+          "return_account": null,
+          "created_at": "2026-12-17T16:44:46.440Z"
+        },
+        "at": "2026-12-17T16:44:50.902Z"
+      }
+    ],
+    "order_id": "a553903c-ea28-4979-b4b6-f72d0c10215e",
+    "memo": "GX331691841",
+    "amount": "9.9000000",
+    "tx_hash": "57fa254328e66a985ef00f898d7a430062305fdebd3ab3476b3cfa3fd7bac77f",
+    "seconds_submit_to_response": 4.1,
+    "code_in_submit_response": true,
+    "second_read_http": 410,
+    "finished_at": "2026-12-17T16:44:50.902Z"
+  },
+  "check_2_contract_transfer": {
+    "started_at": "2026-12-17T16:44:56.428Z",
+    "payer": "GD2XBK2DOWZWLWVFHAMQP7GIMCS3BCMUO2VY25SBGOWGV6DMT4G3RW6P",
+    "mode": "contract_transfer",
+    "steps": [
+      {
+        "step": "create",
+        "http": 201,
+        "body": {
+          "order_id": "cd6974d0-71c4-4102-a598-db9625b930d5",
+          "state": "awaiting_payment",
+          "product": {
+            "id": 990010,
+            "name": "Banco Offerte USA - Banco Offerte USA 10 USD"
+          },
+          "quantity": 1,
+          "amount": {
+            "value": "9.90",
+            "currency": "USD"
+          },
+          "paid_tx_hash": null,
+          "payments": [],
+          "code": {
+            "available": false,
+            "read_at": null
+          },
+          "return_account": null,
+          "created_at": "2026-12-17T16:44:56.726Z",
+          "payment": {
+            "network": "testnet",
+            "network_passphrase": "Test SDF Network ; September 2015",
+            "destination": "GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO",
+            "destination_muxed": "MD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YWAAAAAABMGLXMSYQA",
+            "asset": {
+              "code": "USDC",
+              "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5"
+            },
+            "amount": "9.9000000",
+            "amount_stroops": "99000000",
+            "memo": "GX370767716",
+            "memo_type": "text",
+            "expires_at": "2026-12-17T16:59:56.000Z",
+            "sep7_uri": "web+stellar:pay?destination=GD43FU7OFLPKNRMACTYZ7Z7UTY5V3VVF5Q7FBDMUNPMLRT5QOZ6YW5MO&amount=9.9000000&asset_code=USDC&asset_issuer=GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5&memo=GX370767716&memo_type=MEMO_TEXT&network_passphrase=Test+SDF+Network+%3B+September+2015"
+          },
+          "transaction": null
+        },
+        "at": "2026-12-17T16:44:56.668Z"
+      },
+      {
+        "step": "code",
+        "http": 200,
+        "body": {
+          "order_id": "cd6974d0-71c4-4102-a598-db9625b930d5",
+          "status": "read",
+          "state": "delivered",
+          "codes": [
+            {
+              "line": "4",
+              "name": "Banco Offerte USA - Banco Offerte USA 10 USD",
+              "codes": [
+                "************0DBB"
+              ]
+            }
+          ]
+        },
+        "at": "2026-12-17T16:45:01.743Z"
+      },
+      {
+        "step": "code again",
+        "http": 410,
+        "body": {
+          "order_id": "cd6974d0-71c4-4102-a598-db9625b930d5",
+          "status": "already_read",
+          "state": "delivered"
+        },
+        "at": "2026-12-17T16:45:01.928Z"
+      },
+      {
+        "step": "order",
+        "http": 200,
+        "body": {
+          "order_id": "cd6974d0-71c4-4102-a598-db9625b930d5",
+          "state": "delivered",
+          "product": {
+            "id": 990010,
+            "name": "Banco Offerte USA - Banco Offerte USA 10 USD"
+          },
+          "quantity": 1,
+          "amount": {
+            "value": "9.90",
+            "currency": "USD"
+          },
+          "paid_tx_hash": "602eafd0888f746012b3751d07ab8cd08b60b839fff6bc8761ca5d23fb513c11",
+          "payments": [
+            {
+              "tx_hash": "602eafd0888f746012b3751d07ab8cd08b60b839fff6bc8761ca5d23fb513c11",
+              "amount": "9.9000000",
+              "asset": "USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+              "decision": "attributed",
+              "reason": "exact",
+              "ledger_at": "2026-12-17T16:44:59.000Z"
+            }
+          ],
+          "code": {
+            "available": false,
+            "read_at": "2026-12-17T16:45:01.833Z"
+          },
+          "return_account": null,
+          "created_at": "2026-12-17T16:44:56.726Z"
+        },
+        "at": "2026-12-17T16:45:02.002Z"
+      }
+    ],
+    "order_id": "cd6974d0-71c4-4102-a598-db9625b930d5",
+    "memo": "GX370767716",
+    "amount": "9.9000000",
+    "tx_hash": "602eafd0888f746012b3751d07ab8cd08b60b839fff6bc8761ca5d23fb513c11",
+    "seconds_to_code": 5,
+    "code_in_submit_response": false,
+    "second_read_http": 410,
+    "finished_at": "2026-12-17T16:45:02.002Z",
+    "order_system_record": {
+      "source": "rpc",
+      "operation_id": "27060222405165057-0",
+      "muxed_id": "370767716",
+      "decision": "attributed",
+      "reason": "exact",
+      "release_state": "released",
+      "fulfilments": 1
+    }
+  },
+  "check_3_restart": {
+    "order_id": "6230f3b0-26c8-4a50-9f3f-4857b989e305",
+    "memo": "GX145572037",
+    "restart_issued_at": "2026-12-17T16:49:17Z",
+    "paid_at": "2026-12-17T16:50:25Z",
+    "tx_hash": "650c37129c6d16f63b53a519936bdf416240e5709351b9fc35ade3302459990a",
+    "ledger": 6300514,
+    "api_during_payment": "HTTP 502 (order system restarting)",
+    "order_system_back_at": "2026-12-17T16:50:43Z",
+    "caught_up_from_saved_cursor_at": "2026-12-17T16:50:44Z",
+    "order_system_record": {
+      "incoming_payment_rows": 1,
+      "source": "horizon",
+      "operation_id": "27060501577994241",
+      "decision": "attributed",
+      "reason": "exact",
+      "release_state": "released",
+      "released_at": "2026-12-17T16:50:44.233Z",
+      "fulfilments": 1
+    },
+    "code_reads": [
+      {
+        "http": 200,
+        "body": {
+          "order_id": "6230f3b0-26c8-4a50-9f3f-4857b989e305",
+          "status": "read",
+          "state": "delivered",
+          "codes": [
+            {
+              "line": "5",
+              "name": "Banco Offerte USA - Banco Offerte USA 10 USD",
+              "codes": [
+                "GENGHIS-TESTNET-********92AE"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "http": 410,
+        "body": {
+          "order_id": "6230f3b0-26c8-4a50-9f3f-4857b989e305",
+          "status": "already_read",
+          "state": "delivered"
+        }
+      }
+    ]
+  },
+  "public_restart_test": "src/restart.spec.ts (crash before and after every store call and inside the hand-over; every order paid, handed over and attributed exactly once)"
+}

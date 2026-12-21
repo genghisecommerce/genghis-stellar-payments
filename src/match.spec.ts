@@ -71,9 +71,15 @@ describe('reconciliation: failure paths, never delivered', () => {
   it('memo of another order -> hold', () => {
     expect(run(pay({ memo: 'GX000000043' }))).toMatchObject({ decision: 'hold', reason: 'unknown_memo' });
   });
-  it('memo as id or hash instead of text -> hold', () => {
-    expect(run(pay({ memoType: 'id', memo: '42' }), null)).toMatchObject({ decision: 'hold', reason: 'memo_not_text' });
+  it('memo as hash or return instead of text -> hold', () => {
     expect(run(pay({ memoType: 'hash', memo: 'R0gwMDAwMDA0Mg==' }), null)).toMatchObject({ decision: 'hold', reason: 'memo_not_text' });
+    expect(run(pay({ memoType: 'return', memo: 'R0gwMDAwMDA0Mg==' }), null)).toMatchObject({ decision: 'hold', reason: 'memo_not_text' });
+  });
+  it('a numeric memo (MEMO_ID) names the order with the same nine digits (1.3)', () => {
+    expect(lookupKeyFor(pay({ memoType: 'id', memo: '42' }))).toEqual({ memo: 'GX000000042' });
+    expect(run(pay({ memoType: 'id', memo: '42' })).decision).toBe('attribute');
+    expect(run(pay({ memoType: 'id', memo: '43' }))).toMatchObject({ decision: 'hold', reason: 'unknown_memo' });
+    expect(run(pay({ memoType: 'id', memo: '1000000000' }), null)).toMatchObject({ decision: 'hold', reason: 'unknown_memo' });
   });
   it('XLM sent directly with a valid memo -> refund due, order not paid', () => {
     const r = run(pay({ assetType: 'native', assetCode: null, assetIssuer: null, amount: '60' }));
@@ -121,8 +127,23 @@ describe('reconciliation: failure paths, never delivered', () => {
 });
 
 describe('review fixes', () => {
-  it('a contract (SAC) transfer to us is held, never delivered in 1.1', () => {
-    expect(run(pay({ type: 'invoke_host_function' }))).toMatchObject({ decision: 'hold', reason: 'unsupported_operation' });
+  it('a contract (SAC) transfer to us follows the same rules (1.3): it names the order by its muxed id', () => {
+    const contract = pay({ type: 'invoke_host_function', memoType: 'none', memo: null, muxedId: '42', source: 'rpc' });
+    expect(lookupKeyFor(contract)).toEqual({ memo: 'GX000000042' });
+    expect(run(contract)).toMatchObject({ decision: 'attribute', reason: 'exact' });
+    expect(run({ ...contract, muxedId: null }, null)).toMatchObject({ decision: 'hold', reason: 'no_memo' });
+    expect(run({ ...contract, amount: '26.2099999' })).toMatchObject({ decision: 'hold', reason: 'underpaid' });
+  });
+  it('a payment naming two orders (text memo A, muxed id or memo id B) is held, never credited to either', () => {
+    const twoOrders = pay({ memo: 'GX000000042', muxedId: '7' });
+    expect(lookupKeyFor(twoOrders)).toEqual({ txHash: twoOrders.txHash });
+    expect(run(twoOrders)).toMatchObject({ decision: 'hold', reason: 'conflicting_reference' });
+    expect(run(pay({ memoType: 'id', memo: '42', muxedId: '7' }))).toMatchObject({ decision: 'hold', reason: 'conflicting_reference' });
+    // The same order named twice is one reference.
+    expect(run(pay({ memo: 'GX000000042', muxedId: '42' }))).toMatchObject({ decision: 'attribute', reason: 'exact' });
+  });
+  it('an operation type that cannot credit USDC is held', () => {
+    expect(run(pay({ type: 'set_options' }))).toMatchObject({ decision: 'hold', reason: 'unsupported_operation' });
   });
 });
 
@@ -186,14 +207,22 @@ describe('Horizon records', () => {
     expect(p.memo).toBe('GX000000042');
     expect(cleanMemo('x'.repeat(100))).toHaveLength(64);
   });
-  it('reads a contract transfer crediting us from asset_balance_changes', () => {
+  it('leaves contract transfers to the RPC source (1.3): Horizon records none of them', () => {
     const p = fromHorizonRecord(
       { ...base, type: 'invoke_host_function', source_account: BUYER, asset_balance_changes: [{ type: 'transfer', from: BUYER, to: GENGHIS, amount: '26.2100000', asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_ISSUER.testnet }] },
       GENGHIS,
     );
-    expect(p).toMatchObject({ type: 'invoke_host_function', amount: '26.2100000', assetCode: 'USDC' });
-    expect(run(p).decision).toBe('hold');
-    expect(fromHorizonRecord({ ...base, type: 'invoke_host_function', asset_balance_changes: [] }, GENGHIS)).toBeNull();
+    expect(p).toBeNull();
+  });
+  it('reads the muxed id of a payment to an M... address', () => {
+    const p = fromHorizonRecord({ ...base, type: 'payment', from: BUYER, to: GENGHIS, to_muxed_id: '42', asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_ISSUER.testnet, amount: '26.21', transaction: { memo_type: 'none' } }, GENGHIS);
+    expect(p).toMatchObject({ muxedId: '42', memoType: 'none' });
+    expect(run(p).decision).toBe('attribute');
+  });
+  it('a record without a transaction hash or ledger time cannot be stored: it throws (the listener holds it)', () => {
+    const ok = { ...base, type: 'payment', from: BUYER, to: GENGHIS, asset_type: 'credit_alphanum4', asset_code: 'USDC', asset_issuer: USDC_ISSUER.testnet, amount: '1' };
+    expect(() => fromHorizonRecord({ ...ok, transaction_hash: undefined, transaction: {} }, GENGHIS)).toThrow(/hash/);
+    expect(() => fromHorizonRecord({ ...ok, created_at: 'not a date' }, GENGHIS)).toThrow(/ledger time/);
   });
   it('an account merge into us is XLM of no attributable amount', () => {
     const p = fromHorizonRecord({ ...base, type: 'account_merge', account: BUYER, into: GENGHIS }, GENGHIS);

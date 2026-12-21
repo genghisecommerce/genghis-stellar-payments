@@ -1,0 +1,300 @@
+openapi: 3.1.0
+info:
+  title: Genghis Purchase API
+  version: 1.0.0
+  summary: Buy a Genghis gift card with a Stellar USDC payment and receive the code in the same flow.
+  description: |
+    An integrator, holding an API key, creates an order, receives the Stellar payment
+    request with an unsigned transaction, signs it with the payer's account, submits it,
+    and receives the gift-card code in the response once the payment settles. The code can
+    be read once. Deliverable 1.3 of Genghis's Stellar Community Fund award (SCF #46).
+
+    **Testnet only in this release.** Keys start with `gxk_test_`. Prices are set by
+    Genghis, never by the caller. Amounts are decimal strings in USDC with up to 7 places;
+    `amount_stroops` is the same amount in stroops (1 USDC = 10,000,000 stroops).
+
+    **Order reference.** Each order has a memo `GX` + nine digits. A classic payment names
+    the order with that text memo (or a memo id with the same number). A contract transfer
+    (Stellar Asset Contract `transfer`) cannot carry a memo: it pays the order's own muxed
+    address, `payment.destination_muxed`, whose id is the same number. Both are seen by the
+    Genghis listener (Horizon stream and Stellar RPC events).
+
+    **Errors** carry `{statusCode, code, message}`; `code` is stable and listed per route.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: https://{host}/purchase/v1
+    variables:
+      host:
+        default: api.example.invalid
+        description: Given to each integrator with its key.
+security:
+  - integratorKey: []
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      summary: Create an order and its Stellar payment request
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: '1-128 of `A-Z a-z 0-9 _ . : -`. The same key with the same body returns the same order (200); with another body, 409.'
+          schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateOrder' }
+      responses:
+        '201': { description: 'Order created', content: { application/json: { schema: { $ref: '#/components/schemas/CreatedOrder' } } } }
+        '200': { description: 'Same Idempotency-Key and body as an earlier call: the same order', content: { application/json: { schema: { $ref: '#/components/schemas/CreatedOrder' } } } }
+        '400': { $ref: '#/components/responses/Error', description: idempotency_key_required }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Error', description: idempotency_key_reused }
+        '422': { $ref: '#/components/responses/Error', description: 'product_id_invalid, quantity_invalid, payer_invalid, return_account_invalid, payer_not_found, payer_no_usdc_trustline, product_unavailable, out_of_stock, over_order_limit (one order is at most 1000 USD; limit_usd included), over_daily_limit (the key''s 24-hour limit; limit_usd and spent_usd included)' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /orders/{order_id}:
+    get:
+      operationId: getOrder
+      summary: The order's state
+      parameters: [ { $ref: '#/components/parameters/OrderId' } ]
+      responses:
+        '200': { description: The order, content: { application/json: { schema: { $ref: '#/components/schemas/Order' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error', description: 'order_not_found (also for another key''s order)' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /orders/{order_id}/submit:
+    post:
+      operationId: submitPayment
+      summary: Submit the signed payment; the code comes back when it is ready in time
+      description: |
+        The signed transaction must pay exactly this order. It must have exactly one
+        operation, a `payment` or a `pathPaymentStrictReceive`. It must send USDC from the
+        issuer in `payment.asset`, the exact amount, to `payment.destination` or
+        `payment.destination_muxed`. It must name the order by memo or muxed id. Its
+        `timeBounds.maxTime` must be no later than `payment.expires_at`. It must be signed
+        by the payer for this network. Anything else is refused with 422 and never sent to
+        Stellar. Genghis relays the transaction, decides the payment at once and waits up
+        to about 25 seconds for delivery.
+        - 200 with `status: read`: the codes are in the response, and they count as read.
+        - 202 with `status: not_ready` or `held`: call `/code` later.
+        - 504 `outcome_unknown`: Stellar gave no answer in time. The transaction may still
+          land; poll `GET /orders/{order_id}` and never sign a second payment for the order
+          until it shows `expired`.
+        The `Idempotency-Key` header is required: if this answer is lost, `/code` with
+        the same key returns the codes again within 15 minutes. Sending the same signed
+        transaction again after it was decided returns the same answer, never a second payment.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: '1-128 of `A-Z a-z 0-9 _ . : -`. Lets the same key read the codes again within 15 minutes if this answer is lost.'
+          schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signed_xdr]
+              properties:
+                signed_xdr: { type: string, description: 'The base64 transaction envelope, signed.' }
+      responses:
+        '200': { description: 'Paid and delivered: codes included', content: { application/json: { schema: { $ref: '#/components/schemas/SubmitResult' } } } }
+        '202': { description: 'Paid or being decided: code not in this response', content: { application/json: { schema: { $ref: '#/components/schemas/SubmitResult' } } } }
+        '400': { $ref: '#/components/responses/Error', description: 'idempotency_key_required; transaction_failed (Stellar refused it and it is not in a ledger; result_codes and tx_hash included)' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error', description: order_not_found }
+        '409': { $ref: '#/components/responses/Error', description: 'order_not_payable (state included), no_payment_request' }
+        '422': { $ref: '#/components/responses/Error', description: 'signed_xdr_<reason>: unreadable, not_signed, bad_signature, operations, operation_type, destination, asset, amount, memo, time_bounds' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/Error', description: 'stellar_busy: Stellar refused to take the transaction now; nothing was sent, try again' }
+        '504': { $ref: '#/components/responses/Error', description: 'outcome_unknown: no answer from Stellar in time; the transaction may still land (tx_hash included). Poll the order.' }
+  /orders/{order_id}/code:
+    post:
+      operationId: readCode
+      summary: Read the code, once
+      description: |
+        The first call after delivery returns the codes and marks them read. A later call
+        with the same key and the same `Idempotency-Key` as that first read, within 15
+        minutes, returns them again with `repeat: true` (for an answer lost on the way).
+        Every other later call returns 410. While the order is not delivered, 409 with
+        `status` not_ready or held. An order whose delivery failed shows state
+        `refund_due` and never returns a code.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+        - { $ref: '#/components/parameters/ReadKey' }
+        - name: wait
+          in: query
+          description: Seconds to wait for delivery before answering (0-25).
+          schema: { type: integer, minimum: 0, maximum: 25, default: 0 }
+      responses:
+        '200': { description: The codes, content: { application/json: { schema: { $ref: '#/components/schemas/CodeResult' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error', description: order_not_found }
+        '400': { $ref: '#/components/responses/Error', description: 'idempotency_key_invalid (a malformed Idempotency-Key)' }
+        '409': { description: 'Not delivered yet (not_ready) or held for review (held)', content: { application/json: { schema: { $ref: '#/components/schemas/CodeResult' } } } }
+        '410': { description: Already read, content: { application/json: { schema: { $ref: '#/components/schemas/CodeResult' } } } }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /orders/{order_id}/return-account:
+    put:
+      operationId: setReturnAccount
+      summary: Declare the Stellar account a refund goes back to (before paying)
+      parameters: [ { $ref: '#/components/parameters/OrderId' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account]
+              properties:
+                account: { $ref: '#/components/schemas/StellarAccount' }
+      responses:
+        '200':
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order_id: { type: string, format: uuid }
+                  return_account: { $ref: '#/components/schemas/StellarAccount' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error', description: order_not_found }
+        '409': { $ref: '#/components/responses/Error', description: 'already_refunded; return_account_frozen (once a payment is seen the account can be neither declared nor changed: a refund goes to the account declared by then or, with none, to the account that paid. An account declared after the order was created is confirmed with the key's contact before any refund goes there)' }
+        '422': { $ref: '#/components/responses/Error', description: 'account_required, account_invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+components:
+  securitySchemes:
+    integratorKey:
+      type: http
+      scheme: bearer
+      description: '`Authorization: Bearer gxk_test_` + 32 letters and digits. Shown once when issued; Genghis stores only its SHA-256. Every answer carries `X-RateLimit-Limit` and `X-RateLimit-Remaining` (requests per minute for the key, and left in this minute). More than 20 requests a minute with no well-formed key from one address get 429 until the minute ends; more than 60 unknown well-formed keys likewise. A valid key is never refused because of them.'
+  parameters:
+    ReadKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 'Optional, 1-128 of `A-Z a-z 0-9 _ . : -`. Lets the same key read the codes again within 15 minutes if the first answer was lost.'
+      schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+    OrderId:
+      name: order_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing, malformed, unknown or revoked key (one answer for all)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited:
+      description: Over the key's requests per minute
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds until the next minute window. }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    StellarAccount:
+      type: string
+      description: A Stellar account, G... (or M... where noted).
+      pattern: '^[GM][A-Z2-7]{55,68}$'
+    Error:
+      type: object
+      required: [statusCode, code, message]
+      properties:
+        statusCode: { type: integer }
+        code: { type: string }
+        message: { type: string }
+    CreateOrder:
+      type: object
+      required: [product_id]
+      properties:
+        product_id: { type: integer, minimum: 1, description: The Genghis product variation id. }
+        quantity: { type: integer, minimum: 1, maximum: 1, default: 1, description: 'One card per order; several cards are several orders.' }
+        payer:
+          type: string
+          description: The G... account that will pay. With it, the response carries the unsigned transaction. It must exist and hold a USDC trustline.
+        return_account: { $ref: '#/components/schemas/StellarAccount' }
+    Order:
+      type: object
+      properties:
+        order_id: { type: string, format: uuid }
+        state:
+          type: string
+          enum: [awaiting_payment, payment_seen, paid, delivered, expired, refund_due, refunded, failed]
+          description: '`payment_seen`: an underpayment is held while the request lives. `paid`: paid, code not yet delivered. `delivered`: the code is ready.'
+        product: { type: object, properties: { id: { type: integer }, name: { type: string } } }
+        quantity: { type: integer }
+        amount: { type: object, properties: { value: { type: string }, currency: { type: string, enum: [USD] } } }
+        paid_tx_hash: { type: [string, 'null'] }
+        payments:
+          type: array
+          description: Every payment Genghis saw for this order, with its decision.
+          items:
+            type: object
+            properties:
+              tx_hash: { type: string }
+              amount: { type: string }
+              asset: { type: string }
+              decision: { type: string, enum: [attributed, held, refund_due, ignored] }
+              reason: { type: string }
+              ledger_at: { type: string, format: date-time }
+        code: { type: object, properties: { available: { type: boolean }, read_at: { type: [string, 'null'], format: date-time } } }
+        delivery_failed: { type: boolean, description: 'Delivery gave up and the order moved to refund_due; no code will leave it.' }
+        return_account: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+    PaymentRequest:
+      type: object
+      properties:
+        network: { type: string, enum: [testnet] }
+        network_passphrase: { type: string }
+        destination: { type: string, description: The Genghis settlement account (G...). }
+        destination_muxed: { type: string, description: 'The order''s own address (M..., id = the memo digits), for contract transfers.' }
+        asset: { type: object, properties: { code: { type: string, enum: [USDC] }, issuer: { type: string } } }
+        amount: { type: string, example: '26.2100000' }
+        amount_stroops: { type: string, example: '262100000' }
+        memo: { type: string, pattern: '^GX\d{9}$' }
+        memo_type: { type: string, enum: [text] }
+        expires_at: { type: string, format: date-time }
+        sep7_uri: { type: string, description: 'A SEP-7 web+stellar:pay link for a wallet.' }
+    CreatedOrder:
+      allOf:
+        - $ref: '#/components/schemas/Order'
+        - type: object
+          properties:
+            payment: { $ref: '#/components/schemas/PaymentRequest' }
+            transaction:
+              type: [object, 'null']
+              description: Present when a payer was given. Sign it with the payer's key and submit it; do not change it.
+              properties:
+                unsigned_xdr: { type: string }
+                hash: { type: string, description: Hash of the transaction for this network. }
+                network_passphrase: { type: string }
+            transaction_error: { type: string, enum: [payer_not_found, payer_no_usdc_trustline] }
+    CodeResult:
+      type: object
+      properties:
+        order_id: { type: string, format: uuid }
+        status: { type: string, enum: [read, already_read, not_ready, held] }
+        repeat: { type: boolean, description: 'True when the codes are a repeat of a read whose answer was lost (same key, same Idempotency-Key, within 15 minutes).' }
+        state: { type: string }
+        codes:
+          type: array
+          items:
+            type: object
+            properties:
+              line: { type: string }
+              name: { type: string }
+              codes: { type: array, items: { type: string } }
+    SubmitResult:
+      allOf:
+        - $ref: '#/components/schemas/CodeResult'
+        - type: object
+          properties:
+            tx_hash: { type: string }
+            ledger: { type: integer }

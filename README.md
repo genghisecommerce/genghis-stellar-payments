@@ -1,6 +1,6 @@
 # genghis-stellar-payments
 
-The Stellar USDC payment rules of the Genghis order system: payment requests, the order state machine and payment reconciliation. Deliverable 1.1 of Genghis's Stellar Community Fund award (SCF #46).
+The Stellar USDC payment rules of the Genghis order system: payment requests, the order state machine, payment reconciliation, the payment listener and the Purchase API's transaction rules. Deliverables 1.1 and 1.3 of Genghis's Stellar Community Fund award (SCF #46).
 
 `src/` is a mirror of the `src/stellar/core/` folder of the Genghis order system. The order system itself is a private repository; this folder runs inside it unchanged. The tests here are the failure-path suite, run in CI on every push.
 
@@ -32,6 +32,22 @@ A payment moves an order to `paid` only when all of these hold. It must be tied 
 | More than requested | paid, the difference refund due |
 
 Refunds are sent by the Outgoing payments service (deliverable 2.3).
+
+## Listener, Purchase API and restart test (deliverable 1.3)
+
+| File | Role |
+|---|---|
+| `order-ref.ts` | How a payment names its order: the text memo, a memo id with the same number, or the muxed id of an `M...` destination. A contract transfer (SAC `transfer`) cannot carry a memo, so it pays the order's own muxed address. A payment naming two different orders is held. |
+| `reconciler.ts` | The listener's decisions, shared by every source: each operation is recorded once, the order is marked paid in the same database transaction, and the hand-over to fulfilment is a durable step. It is marked `due` with the payment, `released` once the fulfilment event is sent. A sweep hands over again a release lost to a crash, and only while the order is untouched. |
+| `rpc-events.ts` | The second source: Stellar RPC `getEvents` on the USDC contract, paged by a saved cursor, with an alert if downtime outlasted RPC retention (about 7 days). A classic payment has the same operation id here as on Horizon, so it is recorded once. |
+| `sse.ts` | Reading the Horizon payment stream of the account, from the saved cursor. |
+| `purchase-tx.ts` | The unsigned payment the Purchase API hands out, and the check a signed transaction must pass before Genghis relays it. It must have one operation, send USDC from Circle's issuer, the exact amount, to the Genghis account, name this order, expire no later than the request and carry the payer's signature for this network. |
+| `ledger.ts`, `memory-store.ts` | The store interface the order system implements in Postgres, and an in-memory one with real transactions (rollback on a crash) for the public tests. |
+
+- **Restart test:** [`src/restart.spec.ts`](src/restart.spec.ts) runs in CI. It crashes the listener before and after every store call and inside the hand-over to fulfilment, in the middle of a run of paid orders and unrelated payments, then restarts it. Every order is paid, handed over and attributed exactly once, never twice and never lost.
+- **Purchase API v1:** [`openapi/purchase-api-v1.yaml`](openapi/purchase-api-v1.yaml).
+- **Reference client:** [`client/reference-client.mjs`](client/reference-client.mjs). It creates an order, signs the supplied transaction with a testnet account, submits it and receives the code; a second read gets 410. With `--contract` it pays by a SAC `transfer` instead.
+- **Evidence:** [`evidence/`](evidence/).
 
 ## Run the tests
 
